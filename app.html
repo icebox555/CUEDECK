@@ -1950,7 +1950,25 @@
   /* ---------- export / import ---------- */
   function blobToB64(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(blob);});}
   function b64ToBlob(b64,type){const bin=atob(b64);const len=bin.length;const arr=new Uint8Array(len);for(let i=0;i<len;i++)arr[i]=bin.charCodeAt(i);return new Blob([arr],{type:type});}
-  $('mExport').addEventListener('click',async()=>{ toast('書き出し中…'); const audioStore={}; const ids=new Set(); project.pages.forEach(p=>p.pads.forEach(x=>{if(x&&x.audioId)ids.add(x.audioId); if(x&&x.layers)x.layers.forEach(ly=>{if(ly.audioId)ids.add(ly.audioId);});})); for(const id of ids){ const blob=await idbGet('audio',id); if(blob){audioStore[id]={name:blob.name||'audio',type:blob.type,data:await blobToB64(blob)};} } const out={app:'CUEDECK',version:2,project:project,audio:audioStore}; const blob=new Blob([JSON.stringify(out,_stripUnderscore)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(project.name||'cuedeck')+'.cuedeck.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); menuScrim.classList.remove('open'); toast('書き出しました'); });
+  $('mExport').addEventListener('click',async()=>{
+    try{
+      toast('書き出し中…（曲が多いと時間がかかります。画面を閉じないでください）');
+      const ids=new Set(); project.pages.forEach(p=>p.pads.forEach(x=>{ if(x&&x.audioId)ids.add(x.audioId); if(x&&x.layers)x.layers.forEach(ly=>{ if(ly.audioId)ids.add(ly.audioId); }); }));
+      const list=[...ids]; const parts=['{"app":"CUEDECK","version":2,"project":',JSON.stringify(project,_stripUnderscore),',"audio":{']; let n=0,first=true;
+      for(const id of list){
+        const blob=await idbGet('audio',id); n++; if(!blob) continue;
+        toast('書き出し中… '+n+' / '+list.length+'（'+((blob.size/1048576)|0)+' MB）');
+        const b64=await blobToB64(blob);
+        parts.push(new Blob([(first?'':',')+JSON.stringify(id)+':{"name":'+JSON.stringify(blob.name||'audio')+',"type":'+JSON.stringify(blob.type||'')+',"data":"',b64,'"}'])); first=false;
+        await new Promise(r=>setTimeout(r,0));
+      }
+      parts.push('}}');
+      const out=new Blob(parts,{type:'application/json'});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(out); a.download=(project.name||'cuedeck')+'.cuedeck.json'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000); menuScrim.classList.remove('open');
+      toast('書き出しました（'+((out.size/1048576)|0)+' MB）。ダウンロードを確認してください');
+    }catch(err){ alert('書き出しに失敗しました：'+((err&&err.message)||err)+'\n\n曲の合計サイズが大きすぎる可能性があります。曲を減らす/軽い形式（MP3）にして、もう一度試してください。'); }
+  });
   $('mImport').addEventListener('click',()=>{importInput.value='';importInput.click();});
   importInput.addEventListener('change',async e=>{
     const f=e.target.files&&e.target.files[0]; if(!f)return;
