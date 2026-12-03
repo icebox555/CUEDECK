@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>CUEDECK 公演管理</title>
+<style>
+:root{--bg:#0c0c0e;--panel:#18181c;--line:#2c2c33;--ink:#eee;--dim:#9a9aa3;--acc:#d9742a;--ok:#3aa56b;--bad:#d9453a}
+@media(prefers-color-scheme:light){:root{--bg:#f2f2f4;--panel:#fff;--line:#d9d9de;--ink:#1b1b1f;--dim:#666}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 80px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--dim);font-size:13px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+input[type=text],input[type=password]{width:100%;padding:11px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink);font-size:15px}
+button,.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}button.del{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+button:disabled{opacity:.5;cursor:default}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.url{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;background:rgba(127,127,127,.12);padding:8px;border-radius:6px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.dim{color:var(--dim);font-size:13px}.ok{color:var(--ok)}.bad{color:var(--bad)}h2{font-size:16px;margin:22px 0 4px}
+a{color:var(--acc)}
+</style></head><body><main>
+<h1>CUEDECK 公演管理</h1><div class="sub">公演ごとの生徒用URLを発行・更新します。曲を変えられるのはここにログインした人だけです。</div>
+<div id="login" class="card" hidden>
+  <div style="margin-bottom:8px">パスワード</div>
+  <input type="password" id="pw" autocomplete="current-password">
+  <div class="row"><button id="loginBtn">ログイン</button><span id="loginMsg" class="bad"></span></div>
+</div>
+<div id="app" hidden>
+  <div class="row" style="justify-content:space-between;margin:0"><a href="/editor" target="_blank">曲を組み込む画面（エディタ）を開く ↗</a><button class="sec" id="logoutBtn">ログアウト</button></div>
+  <div class="card">
+    <b>新しい公演を作る</b>
+    <div class="dim" style="margin:6px 0">① エディタで曲を組み込み、メニューの「プロジェクトを書き出し」で作ったファイル（.cuedeck.json）を用意 → ② 公演名とファイルを選んで公開</div>
+    <input type="text" id="newName" placeholder="公演名（例：2月公演 本番用）" maxlength="80">
+    <div class="row"><input type="file" id="newFile" accept=".json,application/json"><button id="newBtn">公開する</button></div>
+    <div id="newMsg" class="dim" style="margin-top:8px"></div><div class="bar" id="newBarW" hidden><i id="newBar"></i></div>
+  </div>
+  <h2>公演一覧</h2><div id="list"><div class="dim">読み込み中…</div></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const api=async(path,opt={})=>{const r=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...opt});let d={};try{d=await r.json();}catch(e){}if(r.status===401&&path!=='/api/login'){show(false);throw new Error('login');}if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;};
+function show(ok){$('login').hidden=ok;$('app').hidden=!ok;}
+const fmtSize=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
+const fmtDate=t=>t?new Date(t).toLocaleString('ja-JP'):'—';
+const urlOf=slug=>location.origin+'/p/'+slug;
+async function load(){
+  try{const d=await api('/api/perfs');show(true);render(d.perfs);}catch(e){if(e.message!=='login')$('list').textContent='読み込みに失敗しました：'+e.message;else show(false);}
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function render(perfs){
+  const box=$('list');box.innerHTML='';
+  if(!perfs.length){box.innerHTML='<div class="dim">まだ公演がありません。</div>';return;}
+  perfs.forEach(p=>{
+    const c=document.createElement('div');c.className='card';
+    c.innerHTML='<b>'+esc(p.name)+'</b> <span class="dim">'+(p.file?'公開中 / '+fmtSize(p.size)+' / 更新 '+fmtDate(p.updatedAt):'<span class="bad">曲が未登録</span>')+'</span>'+
+    '<div class="url" style="margin-top:8px">'+esc(urlOf(p.slug))+'</div>'+
+    '<div class="row"><button data-a="copy">URLをコピー</button><button class="sec" data-a="open">開いて確認</button><button class="sec" data-a="replace">曲を差し替え</button><button class="sec" data-a="rename">名前変更</button><button class="del" data-a="del">削除</button></div>'+
+    '<div class="dim msg" style="margin-top:8px"></div><div class="bar" hidden><i></i></div><input type="file" accept=".json,application/json" hidden>';
+    const msg=c.querySelector('.msg'),bar=c.querySelector('.bar'),barI=bar.querySelector('i'),fin=c.querySelector('input[type=file]');
+    c.querySelector('[data-a=copy]').onclick=async()=>{try{await navigator.clipboard.writeText(urlOf(p.slug));msg.textContent='URLをコピーしました';}catch(e){prompt('URL',urlOf(p.slug));}};
+    c.querySelector('[data-a=open]').onclick=()=>window.open(urlOf(p.slug),'_blank');
+    c.querySelector('[data-a=rename]').onclick=async()=>{const n=prompt('公演名',p.name);if(!n||!n.trim())return;try{await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'rename',slug:p.slug,name:n})});load();}catch(e){msg.textContent=e.message;}};
+    c.querySelector('[data-a=del]').onclick=async()=>{if(!confirm('「'+p.name+'」を削除します。生徒用URLも使えなくなります。よろしいですか？'))return;try{await api('/api/perfs?slug='+p.slug,{method:'DELETE'});load();}catch(e){msg.textContent=e.message;}};
+    c.querySelector('[data-a=replace]').onclick=()=>{fin.value='';fin.click();};
+    fin.onchange=()=>{if(fin.files[0])publish(p.slug,fin.files[0],msg,bar,barI).then(load).catch(e=>{msg.textContent='失敗：'+e.message;});};
+    box.appendChild(c);
+  });
+}
+async function checkFile(f){
+  const head=await f.slice(0,200).text();
+  if(!/"app"\s*:\s*"(CUEDECK|CUE16)"/.test(head))throw new Error('CUEDECKで書き出したファイルではありません（「プロジェクトを書き出し（1ファイル・音源同梱）」で作ったものを選んでください）');
+}
+async function publish(slug,file,msg,bar,barI){
+  await checkFile(file);
+  bar.hidden=false;barI.style.width='0';msg.textContent='アップロード中…（画面を閉じないでください）';
+  const {upload}=await import('https://esm.sh/@vercel/blob@1/client');
+  const blob=await upload('perfs/'+slug+'/project.cuedeck.json',file,{access:'public',handleUploadUrl:'/api/upload',contentType:'application/json',multipart:file.size>20*1048576,onUploadProgress:({percentage})=>{barI.style.width=percentage+'%';}});
+  msg.textContent='公開処理中…';
+  await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'publish',slug,fileUrl:blob.url,size:file.size})});
+  msg.textContent='公開しました。';bar.hidden=true;
+}
+$('newBtn').onclick=async()=>{
+  const name=$('newName').value.trim(),f=$('newFile').files[0],msg=$('newMsg'),bw=$('newBarW'),bi=$('newBar');
+  if(!name){msg.textContent='公演名を入力してください';return;} if(!f){msg.textContent='書き出したファイルを選んでください';return;}
+  $('newBtn').disabled=true;
+  try{
+    await checkFile(f);
+    const d=await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'new',name})});
+    try{await publish(d.meta.slug,f,msg,bw,bi);}catch(e){await api('/api/perfs?slug='+d.meta.slug,{method:'DELETE'}).catch(()=>{});throw e;}
+    msg.innerHTML='公開しました。生徒用URL：<div class="url">'+esc(urlOf(d.meta.slug))+'</div>';
+    $('newName').value='';$('newFile').value='';load();
+  }catch(e){msg.textContent='失敗：'+e.message;bw.hidden=true;}
+  $('newBtn').disabled=false;
+};
+$('loginBtn').onclick=async()=>{$('loginMsg').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});$('pw').value='';load();}catch(e){$('loginMsg').textContent=e.message;}};
+$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
+$('logoutBtn').onclick=async()=>{await api('/api/logout',{method:'POST'}).catch(()=>{});show(false);};
+load();
+</script></body></html>
