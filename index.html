@@ -352,6 +352,9 @@
   .tbk{font-size:11px; line-height:1; padding:3px 6px; border-radius:6px; border:1px solid var(--line-2); background:var(--panel-2); color:var(--ink-dim); cursor:pointer;}
   .tbk.on{background:#3a9d6b; color:#06120c; border-color:#3a9d6b;}
   .perflock .grid .gear,.perflock .grid .scrubBtn,.perflock .grid .fader{pointer-events:none; opacity:.5;}
+  .showmode #clearPad,.showmode #replaceFile,.showmode #layerAddBtn,.showmode .layerDel,.showmode #tabDelete,.showmode #mNewPage,.showmode .tab-add,.showmode #mClearAll,.showmode #mImport,.showmode #mExport,.showmode #mExportZip,.showmode #mProjSave,.showmode #mProjSaveAs,.showmode #mProjOpen{display:none!important;}
+  #mShowReset{display:none;} .showmode #mShowReset{display:block;}
+  .showmode .brand .sub{color:var(--accent,#d9742a);}
   .perflock #menuBtn,.perflock #selectToggle,.perflock #fsBtn,.perflock .tab .ren,.perflock .tab-add{opacity:.4; pointer-events:none;}
   #lockBtn.on{background:var(--danger); color:#fff; border-color:var(--danger);}
 </style>
@@ -608,6 +611,7 @@
       <h2 data-i18n="menu_title">メニュー</h2>
       <div class="csub" id="menuStatus">—</div>
       <div class="menu-list">
+        <button id="mShowReset">公演データを最新版に戻す（自分用の調整は消えます）</button>
         <div class="menu-sec" data-i18n="sec_proj">プロジェクト（この端末に保存）</div>
         <button id="mProjSave" data-i18n="proj_save">上書き保存</button>
         <button id="mProjSaveAs" data-i18n="proj_saveas">別名で保存</button>
@@ -675,7 +679,7 @@
   const PAD_COUNT=16;
 
   /* ---------- IndexedDB ---------- */
-  const DB_NAME='cue16', DB_VER=2; let _db=null;
+  const SHOW=!!document.querySelector('meta[name="cuedeck-mode"][content="show"]'); const DB_NAME=SHOW?'cue16-show':'cue16', DB_VER=2; let _db=null;
   function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,DB_VER);
     r.onupgradeneeded=()=>{const db=r.result; if(!db.objectStoreNames.contains('audio'))db.createObjectStore('audio'); if(!db.objectStoreNames.contains('project'))db.createObjectStore('project'); if(!db.objectStoreNames.contains('projects'))db.createObjectStore('projects');};
     r.onsuccess=()=>{_db=r.result;res();}; r.onerror=()=>rej(r.error);});}
@@ -1472,6 +1476,7 @@
   fileInput.addEventListener('change',e=>loadFiles(Array.from(e.target.files)));
   function readArrayBuffer(file){ if(file.arrayBuffer) return file.arrayBuffer(); return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error||new Error('read failed'));r.readAsArrayBuffer(file);}); }
   async function loadFiles(files){
+    if(SHOW){ toast('公演用ページでは曲の追加・差し替えはできません'); return; }
     if(!files||!files.length) return;
     ensureCtx(); try{ await actx.resume(); }catch(e){}
     let target=assignTarget||{page:currentPage,idx:firstEmpty()};
@@ -1648,7 +1653,7 @@
   $('padCancel').addEventListener('click',()=>{ if(editPad&&editSnapshot){ Object.keys(editSnapshot).forEach(k=>{ editPad[k]=editSnapshot[k]; }); scheduleSave(); renderGrid(); } closePadEditor(); });
   $('setDefault').addEventListener('click',()=>{ if(!editPad)return; project.defaults={playMode:editPad.playMode,loop:!!editPad.loop,fadeInSec:editPad.fadeInSec,fadeOutSec:editPad.fadeOutSec,playbackMode:editPad.playbackMode}; scheduleSave(); toast('既定に設定（次回の新規読み込みに適用）'); });
   $('applyAll').addEventListener('click',()=>{ if(!editPad)return; if(!confirm('＊印の設定（Play Mode/Loop/Fade/Playback Mode）を、読み込み済みの全チャンネルに適用します。よろしいですか？'))return; let n=0; project.pages.forEach(pg=>pg.pads.forEach(p=>{ if(!p)return; p.playMode=editPad.playMode; p.loop=!!editPad.loop; p.fadeInSec=editPad.fadeInSec; p.fadeOutSec=editPad.fadeOutSec; p.playbackMode=editPad.playbackMode; n++; })); scheduleSave(); renderGrid(); toast(n+'チャンネルに適用しました'); });
-  $('clearPad').addEventListener('click',()=>{ if(editIdx==null)return; const pg=curPage(); stopPad(padKey(pg.id,editIdx),20); pg.pads[editIdx]=null; closePadEditor(); renderGrid(); scheduleSave(); });
+  $('clearPad').addEventListener('click',()=>{ if(SHOW||editIdx==null)return; const pg=curPage(); stopPad(padKey(pg.id,editIdx),20); pg.pads[editIdx]=null; closePadEditor(); renderGrid(); scheduleSave(); });
   $('replaceFile').addEventListener('click',()=>{ if(editIdx==null)return; assignTarget={page:currentPage,idx:editIdx}; closePadEditor(); fileInput.value=''; fileInput.click(); });
 
   /* ----- waveform ----- */
@@ -1773,7 +1778,7 @@
   function openTabEditor(i){ if(perfLock) return; tabEditIdx=i; const pg=project.pages[i]; $('tabName').value=pg.name||''; buildColorBtns($('tabColors'),pg.color,k=>{pg.color=k;scheduleSave();renderTabs();}); tabScrim.classList.add('open'); }
   $('tabName').addEventListener('input',e=>{project.pages[tabEditIdx].name=e.target.value;});
   $('tabDone').addEventListener('click',()=>{tabScrim.classList.remove('open');renderTabs();renderGrid();scheduleSave();});
-  $('tabDelete').addEventListener('click',()=>{ if(project.pages.length<=1){toast('最後のページは削除できません');return;} const pg=project.pages[tabEditIdx]; pg.pads.forEach((p,idx)=>{if(p)stopPad(padKey(pg.id,idx),10);}); project.pages.splice(tabEditIdx,1); if(currentPage>=project.pages.length)currentPage=project.pages.length-1; tabScrim.classList.remove('open'); renderTabs(); renderGrid(); scheduleSave(); });
+  $('tabDelete').addEventListener('click',()=>{ if(SHOW)return; if(project.pages.length<=1){toast('最後のページは削除できません');return;} const pg=project.pages[tabEditIdx]; pg.pads.forEach((p,idx)=>{if(p)stopPad(padKey(pg.id,idx),10);}); project.pages.splice(tabEditIdx,1); if(currentPage>=project.pages.length)currentPage=project.pages.length-1; tabScrim.classList.remove('open'); renderTabs(); renderGrid(); scheduleSave(); });
   function addPage(){ const keys=['blue','red','green','mag','cyan','yellow']; const color=keys[project.pages.length%keys.length]; project.pages.push(blankPage(t('page')+(project.pages.length+1),color)); currentPage=project.pages.length-1; renderTabs(); renderGrid(); scheduleSave(); openTabEditor(currentPage); }
 
   /* ---------- header controls ---------- */
@@ -1939,7 +1944,7 @@
   $('mMidiConnect').addEventListener('click',()=>{ connectMidi(); });
   $('goBtn').addEventListener('click',()=>{ goNext(); });
   $('xfBtn').addEventListener('click',()=>{ setXfade(!isXfade()); });
-  $('mClearAll').addEventListener('click',async()=>{ if(!confirm('全ページ・全音源を消去します。よろしいですか？'))return; stopAll(); await idbClear('audio'); await idbClear('project'); Object.keys(buffers).forEach(k=>delete buffers[k]); project=defaultProject(); currentPage=0; applyTheme(); applyLang(); renderTabs(); renderGrid(); syncMasterUI(); syncCompUI(); scheduleSave(); menuScrim.classList.remove('open'); toast('消去しました'); });
+  $('mClearAll').addEventListener('click',async()=>{ if(SHOW)return; if(!confirm('全ページ・全音源を消去します。よろしいですか？'))return; stopAll(); await idbClear('audio'); await idbClear('project'); Object.keys(buffers).forEach(k=>delete buffers[k]); project=defaultProject(); currentPage=0; applyTheme(); applyLang(); renderTabs(); renderGrid(); syncMasterUI(); syncCompUI(); scheduleSave(); menuScrim.classList.remove('open'); toast('消去しました'); });
 
   /* ---------- export / import ---------- */
   function blobToB64(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(blob);});}
@@ -2378,8 +2383,30 @@
   function applyTheme(){ document.body.classList.toggle('light',project.theme==='light'); document.querySelector('meta[name=theme-color]').setAttribute('content',project.theme==='light'?'#cfcfd2':'#0c0c0e'); }
 
   /* ---------- boot ---------- */
+  async function syncShowProject(){
+    let man=null;
+    try{ const r=await fetch('manifest.json',{cache:'no-store'}); if(r.ok) man=await r.json(); }catch(e){}
+    if(!man||!man.file) return;
+    let have=null; try{ have=localStorage.getItem('cuedeck_show_ver'); }catch(e){}
+    let hasProj=false; try{ hasProj=!!(await idbGet('project','current')); }catch(e){}
+    if(have===String(man.version) && hasProj) return;
+    toast('公演データを読み込み中…（初回は時間がかかります）');
+    const r=await fetch(man.file+'?v='+encodeURIComponent(man.version),{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const data=await r.json();
+    if((data.app!=='CUEDECK'&&data.app!=='CUE16')||!data.project) throw new Error('形式エラー');
+    await idbClear('audio');
+    for(const id in (data.audio||{})){ const e=data.audio[id]; const blob=b64ToBlob(e.data,e.type||'audio/mpeg'); await idbPut('audio',id,new File([blob],e.name||'audio',{type:e.type||'audio/mpeg'})); }
+    await idbPut('project','current',data.project);
+    try{ localStorage.setItem('cuedeck_show_ver',String(man.version)); }catch(e){}
+  }
   async function boot(){
     await openDB();
+    if(SHOW){
+      document.body.classList.add('showmode');
+      const sub=document.querySelector('.brand .sub'); if(sub) sub.textContent='SHOW MODE';
+      try{ await syncShowProject(); }catch(e){ toast('公演データを取得できませんでした（'+((e&&e.message)||'')+'）'); }
+    }
     let saved=null; try{ saved=await idbGet('project','current'); }catch(e){}
     project=migrate(saved||defaultProject());
     if(!project.pages||!project.pages.length) project=defaultProject();
@@ -2393,6 +2420,7 @@
   function prerenderPreserve(){
     setTimeout(()=>{ try{ if(!actx)return; project.pages.forEach(pg=>pg.pads.forEach(pad=>{ if(pad&&pad.preservePitch&&buffers[pad.audioId]&&(clampNum(pad.speed,0.5,2,1)!==1||clampNum(pad.semitones,-12,12,0)!==0)) ensurePreserve(pad); })); }catch(e){} },400);
   }
+  $('mShowReset').addEventListener('click',()=>{ if(!confirm('公演データを最新版に戻します。この端末での調整は消えます。よろしいですか？'))return; try{localStorage.removeItem('cuedeck_show_ver');}catch(e){} location.reload(); });
   boot();
 })();
 </script>
