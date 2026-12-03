@@ -29,6 +29,8 @@ a{color:var(--acc)}
     <div class="dim" style="margin:6px 0">① エディタで曲を組み込み、メニューの「プロジェクトを書き出し」で作ったファイル（.cuedeck.json）を用意 → ② 公演名とファイルを選んで公開</div>
     <input type="text" id="newName" placeholder="公演名（例：2月公演 本番用）" maxlength="80">
     <div class="row"><input type="file" id="newFile" accept=".json,application/json"><button id="newBtn">公開する</button></div>
+    <div class="row dim" style="margin-top:8px"><label><input type="checkbox" id="optComp" checked> 音楽ファイルを軽くして公開する（WAV等をMP3に変換）</label>
+      <select id="optKbps"><option value="128">軽い 128kbps</option><option value="192" selected>標準 192kbps</option><option value="256">高音質 256kbps</option></select></div>
     <div id="newMsg" class="dim" style="margin-top:8px"></div><div class="bar" id="newBarW" hidden><i id="newBar"></i></div>
   </div>
   <h2>公演一覧</h2><div id="list"><div class="dim">読み込み中…</div></div>
@@ -68,14 +70,48 @@ async function checkFile(f){
   const head=await f.slice(0,200).text();
   if(!/"app"\s*:\s*"(CUEDECK|CUE16)"/.test(head))throw new Error('CUEDECKで書き出したファイルではありません（「プロジェクトを書き出し（1ファイル・音源同梱）」で作ったものを選んでください）');
 }
+let lameP=null;
+function loadLame(){ if(window.lamejs) return Promise.resolve(); if(lameP) return lameP;
+  lameP=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';s.onload=()=>window.lamejs?res():rej(new Error('lamejs'));s.onerror=()=>rej(new Error('lamejs load'));document.head.appendChild(s);}); return lameP; }
+const b64ToU8=b=>{const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;};
+function u8ToB64(u){let s='';const C=0x8000;for(let i=0;i<u.length;i+=C)s+=String.fromCharCode.apply(null,u.subarray(i,i+C));return btoa(s);}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+const lossy=e=>/mpeg|mp3|aac|mp4|m4a|ogg|opus|webm/i.test(e.type||'')||/\.(mp3|m4a|aac|ogg|opus|webm)$/i.test(e.name||'');
+async function encodeMp3(u8,kbps){
+  const ac=new (window.AudioContext||window.webkitAudioContext)();
+  let buf; try{ buf=await ac.decodeAudioData(u8.buffer.slice(u8.byteOffset,u8.byteOffset+u8.byteLength)); } finally { ac.close&&ac.close(); }
+  const ch=Math.min(2,buf.numberOfChannels), rate=[32000,44100,48000].includes(buf.sampleRate)?buf.sampleRate:44100;
+  let chans=[];
+  if(rate===buf.sampleRate){ for(let c=0;c<ch;c++)chans.push(buf.getChannelData(c)); }
+  else{ const oc=new OfflineAudioContext(ch,Math.ceil(buf.duration*rate),rate);const sr=oc.createBufferSource();sr.buffer=buf;sr.connect(oc.destination);sr.start();const o=await oc.startRendering();for(let c=0;c<ch;c++)chans.push(o.getChannelData(c)); }
+  const enc=new lamejs.Mp3Encoder(ch,rate,kbps), out=[], BLK=1152*10;
+  const toI16=f=>{const o=new Int16Array(f.length);for(let i=0;i<f.length;i++){const v=Math.max(-1,Math.min(1,f[i]));o[i]=v<0?v*32768:v*32767;}return o;};
+  const L=toI16(chans[0]), R=ch>1?toI16(chans[1]):null;
+  for(let i=0;i<L.length;i+=BLK){ const l=L.subarray(i,i+BLK); const d=R?enc.encodeBuffer(l,R.subarray(i,i+BLK)):enc.encodeBuffer(l); if(d.length)out.push(new Uint8Array(d)); if((i/BLK)%40===0)await tick(); }
+  const f=enc.flush(); if(f.length)out.push(new Uint8Array(f));
+  let n=0;out.forEach(o=>n+=o.length);const all=new Uint8Array(n);let off=0;out.forEach(o=>{all.set(o,off);off+=o.length;});return all;
+}
+// 書き出しファイルの中のWAV等だけをMP3にして軽くする（MP3/AAC等はそのまま）
+async function slim(file,kbps,msg){
+  const data=JSON.parse(await file.text()); const ids=Object.keys(data.audio||{}); let done=0,changed=0;
+  try{ await loadLame(); }catch(e){ msg.textContent='軽量化ツールを読み込めなかったため、そのまま公開します'; return {blob:file,note:'そのまま'}; }
+  for(const id of ids){ done++; const e=data.audio[id]; if(lossy(e)) continue;
+    msg.textContent='音楽ファイルを軽くしています… '+done+' / '+ids.length+'（'+(e.name||'')+'）';
+    try{ const mp3=await encodeMp3(b64ToU8(e.data),kbps); if(mp3.length&&mp3.length*u8Ratio<e.data.length*0.75){ e.data=u8ToB64(mp3); e.type='audio/mpeg'; e.name=String(e.name||'audio').replace(/\.[^.]+$/,'')+'.mp3'; changed++; } }catch(err){ /* 変換できない曲は元のまま */ }
+    await tick(); }
+  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+  return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),note:changed+'曲を軽量化（'+fmtSize(file.size)+' → '+fmtSize(blob.size)+'）'};
+}
+const u8Ratio=1.34; // base64のぶん
 async function publish(slug,file,msg,bar,barI){
   await checkFile(file);
+  if($('optComp').checked){ const r=await slim(file,+$('optKbps').value,msg); file=r.blob; msg.dataset.note=r.note; }
   bar.hidden=false;barI.style.width='0';msg.textContent='アップロード中…（画面を閉じないでください）';
   const {upload}=await import('https://esm.sh/@vercel/blob@1/client');
   const blob=await upload('perfs/'+slug+'/project.cuedeck.json',file,{access:'public',handleUploadUrl:'/api/upload',contentType:'application/json',multipart:file.size>20*1048576,onUploadProgress:({percentage})=>{barI.style.width=percentage+'%';}});
   msg.textContent='公開処理中…';
   await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'publish',slug,fileUrl:blob.url,size:file.size})});
-  msg.textContent='公開しました。';bar.hidden=true;
+  msg.textContent='公開しました。'+(msg.dataset.note?'（'+msg.dataset.note+'）':'');bar.hidden=true;
 }
 $('newBtn').onclick=async()=>{
   const name=$('newName').value.trim(),f=$('newFile').files[0],msg=$('newMsg'),bw=$('newBarW'),bi=$('newBar');
@@ -85,7 +121,7 @@ $('newBtn').onclick=async()=>{
     await checkFile(f);
     const d=await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'new',name})});
     try{await publish(d.meta.slug,f,msg,bw,bi);}catch(e){await api('/api/perfs?slug='+d.meta.slug,{method:'DELETE'}).catch(()=>{});throw e;}
-    msg.innerHTML='公開しました。生徒用URL：<div class="url">'+esc(urlOf(d.meta.slug))+'</div>';
+    msg.innerHTML='公開しました。'+(msg.dataset.note?esc('（'+msg.dataset.note+'）'):'')+' 生徒用URL：<div class="url">'+esc(urlOf(d.meta.slug))+'</div>';
     $('newName').value='';$('newFile').value='';load();
   }catch(e){msg.textContent='失敗：'+e.message;bw.hidden=true;}
   $('newBtn').disabled=false;
