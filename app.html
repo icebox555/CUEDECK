@@ -127,7 +127,7 @@
     display:flex; align-items:center; gap:4px; padding:6px 7px 4px; position:relative; z-index:2;
   }
   .strip-head .nm{
-    flex:1; font-size:12px; font-weight:700; line-height:1.15; color:var(--ink);
+    flex:1; min-width:0; font-size:12px; font-weight:700; line-height:1.15; color:var(--ink);
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
   .strip-head .gear{
@@ -136,7 +136,7 @@
   .strip-head .gear:active{background:var(--panel-3);}
 
   .fader{
-    position:relative; flex:1; margin:14px 0; touch-action:pan-x; cursor:default; z-index:2;
+    position:relative; flex:1; margin:12px 0 9px; touch-action:pan-x; cursor:default; z-index:2;
     display:flex; justify-content:center; min-height:30px;
   }
   .fader .track{
@@ -329,7 +329,7 @@
     .grid::-webkit-scrollbar-thumb{background:var(--line-2); border-radius:3px;}
     /* 曲名を省略せず読めるように：名前は1行まるごと使い、⚙は下に回す */
     .strip-head{flex-wrap:wrap; row-gap:0; padding:5px 6px 2px;}
-    .strip-head .nm{flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.22; min-height:2.45em; word-break:break-all;}
+    .strip-head .nm{flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.2; font-size:11.5px; height:3.6em; min-height:3.6em; word-break:break-all;}
     .strip-head .gear{margin-left:auto; padding:3px 10px; font-size:15px;}
     /* パン表示はフェーダーの下に並べ、つまみと重ならないようにする */
     .panrow{position:static; width:auto; flex-direction:row; justify-content:center; gap:6px; padding:0 0 3px;}
@@ -341,8 +341,8 @@
     .tabs{padding:5px 10px 0;}
     .master{width:46px;}
   }
-  @media (max-width:599px){
-    header{gap:5px; padding:5px 6px;}
+  @media (max-width:599px), (max-height:560px){
+    header{gap:5px; padding:4px 6px;}
     header .brand{display:none;}
     header button.btn{padding:7px 8px; font-size:11px; letter-spacing:0;}
     header button.btn.icon{padding:7px 8px;}
@@ -352,14 +352,18 @@
     .tab .ico{font-size:11px;}
     .tab .topline{left:6px; right:6px; height:2px;}
     .tab-add{padding:3px 10px; font-size:13px;}
-    .stage{padding:5px 6px;}
+    .stage{padding:4px 6px;}
+    .topmeter{margin:2px 8px 0;}
+    .tabs .tab.active .ren{display:none;}
     .master .fader .thumb{width:42px; height:28px;}
   }
   @media (max-width:599px){ .grid .pad{ flex-basis:max(var(--minstrip), calc((100% - 3*var(--gap)) / 3.4)); } }
   /* 横向きスマホ（高さが低い）：横に広く、約8本ぶん見える */
   @media (max-height:560px){
-    .grid .pad{ flex-basis:max(var(--minstrip), calc((100% - 7*var(--gap)) / 8.4)); }
-    .strip-head .nm{-webkit-line-clamp:2; min-height:0;}
+    .grid .pad{ flex-basis:max(var(--minstrip), calc((100% - 6*var(--gap)) / 7.4)); }
+    .strip-head{flex-wrap:nowrap; align-items:flex-start;}
+    .strip-head .nm{flex:1 1 auto; -webkit-line-clamp:2; height:2.4em; min-height:2.4em;}
+    .strip-head .gear{margin-left:0; padding:1px 4px; font-size:13px;}
   }
   /* JS-driven compact (applied per cell when a cell is too short) */
   .pad.compact .strip-foot, .pad.compact .strip-readout{display:none;}
@@ -1350,7 +1354,7 @@
         const pct=Math.round((pad.vol!=null?pad.vol:1)*100);
         el.innerHTML=
           (hex?'<div class="tint"></div>':'')+
-          '<div class="strip-head"><span class="nm">'+escapeHtml(pad.name||'(無題)')+'</span><span class="gear">⚙</span></div>'+
+          '<div class="strip-head"><span class="nm" title="'+escapeHtml(pad.name||'')+'">'+escapeHtml(pad.name||'(無題)')+'</span><span class="gear">⚙</span></div>'+
           '<div class="fader"><div class="track"><div class="fill"></div></div><div class="thumb"></div></div>'+
           '<div class="panrow"><div class="panknob" title="パン（タップで調整）"><i></i></div><span class="pv mono">C</span><span class="pct mono">'+pct+'%</span></div>'+
           '<div class="strip-readout"><span class="tcwrap"><span class="tc mono">0:00 / '+fmtTC(padTotal(pad))+'</span><button class="scrubBtn" title="波形プレビュー"><svg viewBox="0 0 18 12" width="15" height="10"><g fill="currentColor"><rect x="0" y="4" width="2" height="4" rx="1"/><rect x="3.2" y="2" width="2" height="8" rx="1"/><rect x="6.4" y="0" width="2" height="12" rx="1"/><rect x="9.6" y="3" width="2" height="6" rx="1"/><rect x="12.8" y="1" width="2" height="10" rx="1"/><rect x="16" y="4.5" width="2" height="3" rx="1"/></g></svg></button></span></div>'+
@@ -1467,7 +1471,7 @@
     grid.querySelectorAll('.pad').forEach(el=>{
       const trig=el.querySelector('.trigger'); if(!trig) return;
       const cellH=el.clientHeight;
-      const compact = cellH < 210;
+      const compact = cellH < 210 || window.innerHeight<=560;   // 横向きスマホは常に簡易表示（フェーダー優先）
       el.classList.toggle('compact', compact);
       if(compact){ const cap=Math.max(28, Math.min(40, Math.floor(cellH*0.26))); trig.style.flex='0 0 auto'; trig.style.height=cap+'px'; return; }
       // trigger stays a compact, fixed-ish size so the fader gets the remaining height
