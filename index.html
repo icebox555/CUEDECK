@@ -98,10 +98,12 @@
   }
 
   /* ---------- stage ---------- */
+  :root{--minstrip:84px;}
   .stage{flex:1; display:flex; gap:var(--gap); padding:9px 12px; overflow:hidden;}
   .grid{
     flex:1; display:grid; gap:var(--gap); min-width:0; min-height:0;
-    grid-template-columns:repeat(8,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr));
+    grid-template-columns:repeat(8,minmax(var(--minstrip),1fr)); grid-template-rows:repeat(2,minmax(0,1fr));
+    overflow-x:auto; overflow-y:hidden;
   }
 
   /* ---------- channel strip ---------- */
@@ -134,8 +136,8 @@
   .strip-head .gear:active{background:var(--panel-3);}
 
   .fader{
-    position:relative; flex:1; margin:2px 0; touch-action:none; cursor:ns-resize; z-index:2;
-    display:flex; justify-content:center; min-height:18px;
+    position:relative; flex:1; margin:14px 0; touch-action:none; cursor:ns-resize; z-index:2;
+    display:flex; justify-content:center; min-height:30px;
   }
   .fader .track{
     position:relative; width:13px; height:100%; background:var(--line-2); border-radius:6px; overflow:hidden;
@@ -143,7 +145,7 @@
   }
   .fader .fill{position:absolute; left:0; right:0; bottom:0; background:var(--ink-dim); opacity:.55;}
   .fader .thumb{
-    position:absolute; left:50%; transform:translate(-50%,50%); width:48px; height:26px;
+    position:absolute; left:50%; transform:translate(-50%,50%); width:48px; height:24px;
     background:linear-gradient(180deg, var(--panel-3), var(--panel-2) 55%, var(--panel-3));
     border:1px solid var(--line-2); border-radius:6px; box-shadow:0 3px 6px rgba(0,0,0,.55);
   }
@@ -312,27 +314,36 @@
     .frow > label{width:auto; text-align:left;}
     .master{width:48px;}
   }
-  @media (orientation:portrait) and (max-width:760px){
-    .grid{grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(8,minmax(0,1fr));}
-  }
-  /* short viewport (landscape phones): one scrollable row of all 16 pads (faders kept) */
-  @media (max-height:560px){
+  /* 画面が狭い（スマホ縦）／低い（スマホ横）ときは16本を横1列にして横スクロール。広い画面では上下2段。 */
+  @media (max-width:899px), (max-height:560px){
     .grid{
       display:flex !important; flex-direction:row; grid-template:none;
       overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch;
-      touch-action:pan-x; scrollbar-width:thin;
+      touch-action:pan-x; scrollbar-width:thin; scroll-snap-type:x proximity;
     }
-    .grid .pad{ flex:0 0 calc((100% - 7*var(--gap)) / 8.4); height:100%; }
+    .grid .pad{ flex:0 0 max(var(--minstrip), calc((100% - 5*var(--gap)) / 5.4)); height:100%; scroll-snap-align:start; }
     .grid .pad:nth-child(n+9){display:flex;}
-    .grid::-webkit-scrollbar{height:5px;}
+    .grid::-webkit-scrollbar{height:6px;}
     .grid::-webkit-scrollbar-thumb{background:var(--line-2); border-radius:3px;}
+    /* 曲名を省略せず読めるように：名前は1行まるごと使い、⚙は下に回す */
+    .strip-head{flex-wrap:wrap; row-gap:0; padding:5px 6px 2px;}
+    .strip-head .nm{flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.22; min-height:2.45em; word-break:break-all;}
+    .strip-head .gear{margin-left:auto; padding:3px 10px; font-size:15px;}
+    /* パン表示はフェーダーの下に並べ、つまみと重ならないようにする */
+    .panrow{position:static; width:auto; flex-direction:row; justify-content:center; gap:6px; padding:0 0 3px;}
+    .panrow .pct{display:none;}
     .pad .strip-readout{padding:0 5px 3px; gap:3px;}
     .pad .strip-readout .pct{display:none;}
-    .pad .strip-readout .tc{font-size:9px;}
-    .pad .strip-head{padding:4px 7px 2px;}
+    .pad .strip-readout .tc{font-size:10px;}
     header{padding:5px 10px;}
     .tabs{padding:5px 10px 0;}
     .master{width:46px;}
+  }
+  @media (max-width:599px){ .grid .pad{ flex-basis:max(var(--minstrip), calc((100% - 3*var(--gap)) / 3.4)); } }
+  /* 横向きスマホ（高さが低い）：横に広く、約8本ぶん見える */
+  @media (max-height:560px){
+    .grid .pad{ flex-basis:max(var(--minstrip), calc((100% - 7*var(--gap)) / 8.4)); }
+    .strip-head .nm{-webkit-line-clamp:2; min-height:0;}
   }
   /* JS-driven compact (applied per cell when a cell is too short) */
   .pad.compact .strip-foot, .pad.compact .strip-readout{display:none;}
@@ -2441,6 +2452,40 @@
   function prerenderPreserve(){
     setTimeout(()=>{ try{ if(!actx)return; project.pages.forEach(pg=>pg.pads.forEach(pad=>{ if(pad&&pad.preservePitch&&buffers[pad.audioId]&&(clampNum(pad.speed,0.5,2,1)!==1||clampNum(pad.semitones,-12,12,0)!==0)) ensurePreserve(pad); })); }catch(e){} },400);
   }
+  /* ---------- LINE等のアプリ内ブラウザ → 通常ブラウザで開き直す ---------- */
+  (function leaveInApp(){
+    try{
+      const ua=navigator.userAgent||'';
+      if(!/Line\//i.test(ua)) return;
+      const u=new URL(location.href);
+      const isAndroid=/Android/.test(ua);
+      u.searchParams.set('openExternalBrowser','1');          // LINEが外部ブラウザで開く合図
+      const ext=u.toString();
+      let tried=false; try{ tried=!!sessionStorage.getItem('extTried'); }catch(e){}
+      if(!tried){
+        try{ sessionStorage.setItem('extTried','1'); }catch(e){}
+        if(isAndroid){
+          // Chrome優先。無ければ上のURL（=既定のブラウザ）へフォールバック
+          const noScheme=ext.replace(/^https?:\/\//,'');
+          location.href='intent://'+noScheme+'#Intent;scheme='+u.protocol.replace(':','')+';package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(ext)+';end';
+        }else{
+          location.replace(ext);                                 // iOS: 既定のブラウザで開く
+        }
+      }
+      // 自動で開けなかった場合の案内（ボタンで手動）
+      const ov=document.createElement('div');
+      ov.style.cssText='position:fixed;inset:0;z-index:100000;background:#111;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-size:15px;line-height:1.6';
+      ov.innerHTML='<div style="font-size:18px;font-weight:700">ブラウザで開いてください</div><div>LINEの中だと音や操作が正しく動かないことがあります。</div>';
+      const mk=(t,fn,bg)=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='background:'+(bg||'#d9742a')+';color:#fff;border:0;border-radius:8px;padding:12px 20px;font-size:16px;min-width:240px';b.onclick=fn;ov.appendChild(b);};
+      mk('通常のブラウザで開く',()=>{ location.href=ext; });
+      if(isAndroid){ const noScheme=ext.replace(/^https?:\/\//,''); mk('Chromeで開く',()=>{ location.href='intent://'+noScheme+'#Intent;scheme='+u.protocol.replace(':','')+';package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(ext)+';end'; }); }
+      else mk('Chromeで開く',()=>{ location.href=(u.protocol==='https:'?'googlechromes://':'googlechrome://')+ext.replace(/^https?:\/\//,''); },'#4a6fd0');
+      mk('URLをコピー',async()=>{ try{ await navigator.clipboard.writeText(ext); alert('コピーしました。ブラウザに貼り付けてください'); }catch(e){ prompt('このURLをブラウザに貼り付けてください',ext); } },'#555');
+      ov.style.display='none';
+      document.body.appendChild(ov);
+      setTimeout(()=>{ ov.style.display='flex'; }, 1500);       // 自動で切り替わらなければ案内を出す
+    }catch(e){}
+  })();
   /* ---------- Chrome推奨バナー（MIDI等はChrome系のみ対応。Chromeが無ければそのまま使える） ---------- */
   (function chromeHint(){
     try{
