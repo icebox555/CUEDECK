@@ -42,7 +42,7 @@ const api=async(path,opt={})=>{const r=await fetch(path,{credentials:'same-origi
 function show(ok){$('login').hidden=ok;$('app').hidden=!ok;}
 const fmtSize=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
 const fmtDate=t=>t?new Date(t).toLocaleString('ja-JP'):'—';
-const urlOf=slug=>location.origin+'/p/'+slug;
+const urlOf=slug=>location.origin+'/p/'+slug+'?openExternalBrowser=1';  // LINEで開いても通常ブラウザに切り替わる
 async function load(){
   try{const d=await api('/api/perfs');show(true);render(d.perfs);}catch(e){if(e.message!=='login')$('list').textContent='読み込みに失敗しました：'+e.message;else show(false);}
 }
