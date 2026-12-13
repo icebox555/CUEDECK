@@ -83,11 +83,47 @@ async function checkFile(f){
 let lameP=null;
 function loadLame(){ if(window.lamejs) return Promise.resolve(); if(lameP) return lameP;
   lameP=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';s.onload=()=>window.lamejs?res():rej(new Error('lamejs'));s.onerror=()=>rej(new Error('lamejs load'));document.head.appendChild(s);}); return lameP; }
-const b64ToU8=b=>{const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;};
+const b64ToU8=b=>{ // 大きな音源でも落ちないよう、一定サイズずつ変換する
+  let pad=0; if(b.endsWith('=='))pad=2; else if(b.endsWith('='))pad=1;
+  const out=new Uint8Array(Math.floor(b.length/4)*3-pad); let o=0; const STEP=4*262144;
+  for(let i=0;i<b.length;i+=STEP){ const bin=atob(b.slice(i,Math.min(b.length,i+STEP))); for(let j=0;j<bin.length&&o<out.length;j++) out[o++]=bin.charCodeAt(j); }
+  return out;
+};
 function u8ToB64(u){let s='';const C=0x8000;for(let i=0;i<u.length;i+=C)s+=String.fromCharCode.apply(null,u.subarray(i,i+C));return btoa(s);}
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const lossy=e=>/mpeg|mp3|aac|mp4|m4a|ogg|opus|webm/i.test(e.type||'')||/\.(mp3|m4a|aac|ogg|opus|webm)$/i.test(e.name||'');
+// WAV(PCM 16/24/32bit, float32)は、音声を丸ごと展開せず少しずつMP3にする（長い曲でもメモリを使わない）
+function parseWav(u8){
+  if(u8.length<44||String.fromCharCode(u8[0],u8[1],u8[2],u8[3])!=='RIFF'||String.fromCharCode(u8[8],u8[9],u8[10],u8[11])!=='WAVE') return null;
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength); let p=12, fmt=null, data=null;
+  while(p+8<=u8.length){ const id=String.fromCharCode(u8[p],u8[p+1],u8[p+2],u8[p+3]); let sz=dv.getUint32(p+4,true); const body=p+8;
+    if(id==='fmt '){ let tag=dv.getUint16(body,true); if(tag===0xFFFE&&sz>=26) tag=dv.getUint16(body+24,true);
+      fmt={tag,ch:dv.getUint16(body+2,true),rate:dv.getUint32(body+4,true),bits:dv.getUint16(body+14,true)}; }
+    else if(id==='data'){ if(body+sz>u8.length||sz===0||sz===0xFFFFFFFF) sz=u8.length-body; data={off:body,len:sz}; break; }
+    p=body+sz+(sz&1); }
+  if(!fmt||!data) return null;
+  const ok=(fmt.tag===1&&[16,24,32].includes(fmt.bits))||(fmt.tag===3&&fmt.bits===32);
+  if(!ok||fmt.ch<1||![32000,44100,48000].includes(fmt.rate)) return null;
+  return Object.assign({},fmt,data);
+}
+async function encodeWavMp3(u8,w,kbps){
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength), bps=w.bits/8, frame=bps*w.ch, total=Math.floor(w.len/frame);
+  const ch=Math.min(2,w.ch), enc=new lamejs.Mp3Encoder(ch,w.rate,kbps), out=[], BLK=1152*10;
+  const rd=(pos)=>{ if(w.tag===3) return Math.max(-1,Math.min(1,dv.getFloat32(pos,true)))*32767;
+    if(w.bits===16) return dv.getInt16(pos,true);
+    if(w.bits===24){ let v=u8[pos]|(u8[pos+1]<<8)|(u8[pos+2]<<16); if(v&0x800000)v|=~0xFFFFFF; return v>>8; }
+    return dv.getInt32(pos,true)>>16; };
+  for(let i=0,blk=0;i<total;i+=BLK,blk++){
+    const n=Math.min(BLK,total-i), L=new Int16Array(n), R=ch>1?new Int16Array(n):null;
+    for(let k=0;k<n;k++){ const pos=w.off+(i+k)*frame; L[k]=rd(pos); if(R) R[k]=rd(pos+bps); }
+    const d=R?enc.encodeBuffer(L,R):enc.encodeBuffer(L); if(d.length) out.push(new Uint8Array(d));
+    if(blk%40===0) await tick();
+  }
+  const f=enc.flush(); if(f.length) out.push(new Uint8Array(f));
+  let n=0; out.forEach(o=>n+=o.length); const all=new Uint8Array(n); let off=0; out.forEach(o=>{all.set(o,off);off+=o.length;}); return all;
+}
 async function encodeMp3(u8,kbps){
+  const w=parseWav(u8); if(w) return encodeWavMp3(u8,w,kbps);
   const ac=new (window.AudioContext||window.webkitAudioContext)();
   let buf; try{ buf=await ac.decodeAudioData(u8.buffer.slice(u8.byteOffset,u8.byteOffset+u8.byteLength)); } finally { ac.close&&ac.close(); }
   const ch=Math.min(2,buf.numberOfChannels), rate=[32000,44100,48000].includes(buf.sampleRate)?buf.sampleRate:44100;
@@ -152,7 +188,7 @@ async function singlize(file){
 async function slim(file,kbps,msg){
   const sc=await scanExport(file); const total=sc.entries.length; let done=0,changed=0;
   try{ await loadLame(); }catch(e){ msg.textContent='軽量化ツールを読み込めなかったため、そのまま公開します'; return {blob:file,note:'そのまま'}; }
-  const parts=[]; let cursor=0;
+  const parts=[], skipped=[]; let cursor=0;
   for(const e of sc.entries){ done++; if(lossy(e)) continue;
     msg.textContent='音楽ファイルを軽くしています… '+done+' / '+total+'（'+(e.name||'')+'）';
     try{
@@ -163,21 +199,23 @@ async function slim(file,kbps,msg){
         parts.push(e.idStr+':{"name":'+JSON.stringify(String(e.name||'audio').replace(/\.[^.]+$/,'')+'.mp3')+',"type":"audio/mpeg","data":"'+u8ToB64(mp3));
         cursor=e.dataEnd; changed++;
       }
-    }catch(err){}
+    }catch(err){ skipped.push((e.name||'')+'：'+((err&&err.message)||err)); }
     await tick(); }
   parts.push(file.slice(cursor));
   const blob=new Blob(parts,{type:'application/json'});
-  return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),note:changed+'曲を軽量化（'+fmtSize(file.size)+' → '+fmtSize(blob.size)+'）'};
+  return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),note:changed+'曲を軽量化（'+fmtSize(file.size)+' → '+fmtSize(blob.size)+'）'+(skipped.length?' ／変換できずそのままの曲 '+skipped.length+'件：'+skipped.slice(0,3).join('、'):'')};
 }
 const u8Ratio=1.34; // base64のぶん
+const ADMIN_VER='2026-12-13 d';
+async function stg(name,p){ try{ return await p; }catch(e){ throw new Error('［'+name+'］'+((e&&e.message)||e)); } }
 async function publish(slug,file,msg,bar,barI,opts={}){
-  await checkFile(file);
+  await stg('ファイル確認',checkFile(file));
   const doSlim=opts.slim!==undefined?opts.slim:$('optComp').checked, doSingle=opts.single!==undefined?opts.single:$('optSingle').checked;
-  if(doSingle){ msg.textContent='Singleモードにそろえています…'; const r=await singlize(file); file=r.blob; }
-  if(doSlim){ const r=await slim(file,+$('optKbps').value,msg); file=r.blob; msg.dataset.note=r.note; }
+  if(doSingle){ msg.textContent='Singleモードにそろえています…'; const r=await stg('Single変換',singlize(file)); file=r.blob; }
+  if(doSlim){ const r=await stg('軽量化',slim(file,+$('optKbps').value,msg)); file=r.blob; msg.dataset.note=r.note; }
   bar.hidden=false;barI.style.width='0';msg.textContent='アップロード中…（画面を閉じないでください）';
-  const {upload}=await import('https://esm.sh/@vercel/blob@1/client');
-  const blob=await upload('perfs/'+slug+'/project.cuedeck.json',file,{access:'public',handleUploadUrl:'/api/upload',contentType:'application/json',multipart:file.size>20*1048576,onUploadProgress:({percentage})=>{barI.style.width=percentage+'%';}});
+  const {upload}=await stg('アップロード部品の読み込み',import('https://esm.sh/@vercel/blob@1/client'));
+  const blob=await stg('アップロード（'+fmtSize(file.size)+'）',upload('perfs/'+slug+'/project.cuedeck.json',file,{access:'public',handleUploadUrl:'/api/upload',contentType:'application/json',multipart:file.size>20*1048576,onUploadProgress:({percentage})=>{barI.style.width=percentage+'%';}}));
   msg.textContent='公開処理中…';
   await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'publish',slug,fileUrl:blob.url,size:file.size})});
   msg.textContent='公開しました。'+(msg.dataset.note?'（'+msg.dataset.note+'）':'');bar.hidden=true;
@@ -199,4 +237,5 @@ $('loginBtn').onclick=async()=>{$('loginMsg').textContent='';try{await api('/api
 $('pw').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click();});
 $('logoutBtn').onclick=async()=>{await api('/api/logout',{method:'POST'}).catch(()=>{});show(false);};
 load();
+try{ const d=document.createElement('div'); d.className='dim'; d.style.cssText='margin:24px 0 8px;font-size:11px'; d.textContent='管理画面 '+ADMIN_VER; document.querySelector('main').appendChild(d); }catch(e){}
 </script></body></html>
