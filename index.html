@@ -101,26 +101,75 @@ async function encodeMp3(u8,kbps){
   const f=enc.flush(); if(f.length)out.push(new Uint8Array(f));
   let n=0;out.forEach(o=>n+=o.length);const all=new Uint8Array(n);let off=0;out.forEach(o=>{all.set(o,off);off+=o.length;});return all;
 }
+// ---- 大きなファイルでも「全体を1つの文字列にしない」ための分割読み込み ----
+// 書き出しファイルの形: {"app":"CUEDECK","version":2,"project":{…},"audio":{"id":{"name":"…","type":"…","data":"BASE64"},…}}
+const ENC=new TextEncoder(), DEC=new TextDecoder();
+const readU8=async(f,a,b)=>new Uint8Array(await f.slice(a,b).arrayBuffer());
+async function scanExport(file){
+  const head=DEC.decode(await readU8(file,0,Math.min(file.size,4096)));
+  const m=head.match(/"project"\s*:\s*/); if(!m) throw new Error('形式を読み取れませんでした（project が見つかりません）');
+  const projectStart=ENC.encode(head.slice(0,m.index+m[0].length)).length;
+  // project の終わりを、文字列と括弧を数えて探す（バイト単位）
+  let pos=projectStart, depth=0, inStr=false, esc=false, projectEnd=-1; const CH=8*1048576;
+  while(projectEnd<0&&pos<file.size){
+    const u=await readU8(file,pos,Math.min(file.size,pos+CH));
+    for(let i=0;i<u.length;i++){ const c=u[i];
+      if(inStr){ if(esc) esc=false; else if(c===0x5C) esc=true; else if(c===0x22) inStr=false; }
+      else if(c===0x22) inStr=true;
+      else if(c===0x7B) depth++;
+      else if(c===0x7D){ depth--; if(depth===0){ projectEnd=pos+i+1; break; } } }
+    pos+=u.length;
+  }
+  if(projectEnd<0) throw new Error('形式を読み取れませんでした（project の終わりが見つかりません）');
+  const marker=ENC.encode(',"audio":{'); const after=await readU8(file,projectEnd,projectEnd+marker.length);
+  if(after.length!==marker.length||after.some((v,i)=>v!==marker[i])) throw new Error('形式を読み取れませんでした（audio の位置が想定と違います）');
+  let p=projectEnd+marker.length; const entries=[];
+  const hdrRe=/^(,?)("(?:[^"\\]|\\.)*"):\{"name":("(?:[^"\\]|\\.)*"),"type":("(?:[^"\\]|\\.)*"),"data":"/;
+  while(p<file.size){
+    const peek=await readU8(file,p,Math.min(file.size,p+1)); if(!peek.length||peek[0]===0x7D) break;   // '}' = 終わり
+    const txt=DEC.decode(await readU8(file,p,Math.min(file.size,p+16384)));
+    const h=txt.match(hdrRe); if(!h) throw new Error('音源データの形式を読み取れませんでした');
+    const hdrStart=p+ENC.encode(h[1]).length, dataStart=p+ENC.encode(h[0]).length;
+    // 'data' の終わり（次の " ）を探す。base64 には " が出てこない
+    let q=dataStart, dataEnd=-1;
+    while(dataEnd<0&&q<file.size){ const u=await readU8(file,q,Math.min(file.size,q+16*1048576)); const k=u.indexOf(0x22); if(k>=0) dataEnd=q+k; else q+=u.length; }
+    if(dataEnd<0) throw new Error('音源データの終わりが見つかりません');
+    entries.push({idStr:h[2],name:JSON.parse(h[3]),type:JSON.parse(h[4]),hdrStart,dataStart,dataEnd});
+    p=dataEnd+2;                                                                                  // `"}` の次（`,` か `}`）
+  }
+  return {projectStart,projectEnd,entries};
+}
+// 全パッドの再生モードを Single にそろえる（音源は触らない）
+async function singlize(file){
+  const sc=await scanExport(file);
+  const pr=JSON.parse(DEC.decode(await readU8(file,sc.projectStart,sc.projectEnd))); let n=0;
+  pr.defaults=Object.assign({},pr.defaults,{playbackMode:'single'});
+  (pr.pages||[]).forEach(pg=>(pg.pads||[]).forEach(pd=>{ if(pd&&pd.playbackMode!=='single'){ pd.playbackMode='single'; n++; } }));
+  const out=new Blob([file.slice(0,sc.projectStart),JSON.stringify(pr),file.slice(sc.projectEnd)],{type:'application/json'});
+  return {blob:new File([out],'project.cuedeck.json',{type:'application/json'}),changed:n};
+}
 // 書き出しファイルの中のWAV等だけをMP3にして軽くする（MP3/AAC等はそのまま）
 async function slim(file,kbps,msg){
-  const data=JSON.parse(await file.text()); const ids=Object.keys(data.audio||{}); let done=0,changed=0;
+  const sc=await scanExport(file); const total=sc.entries.length; let done=0,changed=0;
   try{ await loadLame(); }catch(e){ msg.textContent='軽量化ツールを読み込めなかったため、そのまま公開します'; return {blob:file,note:'そのまま'}; }
-  for(const id of ids){ done++; const e=data.audio[id]; if(lossy(e)) continue;
-    msg.textContent='音楽ファイルを軽くしています… '+done+' / '+ids.length+'（'+(e.name||'')+'）';
-    try{ const mp3=await encodeMp3(b64ToU8(e.data),kbps); if(mp3.length&&mp3.length*u8Ratio<e.data.length*0.75){ e.data=u8ToB64(mp3); e.type='audio/mpeg'; e.name=String(e.name||'audio').replace(/\.[^.]+$/,'')+'.mp3'; changed++; } }catch(err){ /* 変換できない曲は元のまま */ }
+  const parts=[]; let cursor=0;
+  for(const e of sc.entries){ done++; if(lossy(e)) continue;
+    msg.textContent='音楽ファイルを軽くしています… '+done+' / '+total+'（'+(e.name||'')+'）';
+    try{
+      const b64=DEC.decode(await readU8(file,e.dataStart,e.dataEnd));
+      const mp3=await encodeMp3(b64ToU8(b64),kbps);
+      if(mp3.length&&mp3.length*u8Ratio<b64.length*0.75){
+        parts.push(file.slice(cursor,e.hdrStart));
+        parts.push(e.idStr+':{"name":'+JSON.stringify(String(e.name||'audio').replace(/\.[^.]+$/,'')+'.mp3')+',"type":"audio/mpeg","data":"'+u8ToB64(mp3));
+        cursor=e.dataEnd; changed++;
+      }
+    }catch(err){}
     await tick(); }
-  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+  parts.push(file.slice(cursor));
+  const blob=new Blob(parts,{type:'application/json'});
   return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),note:changed+'曲を軽量化（'+fmtSize(file.size)+' → '+fmtSize(blob.size)+'）'};
 }
 const u8Ratio=1.34; // base64のぶん
-// 全パッドの再生モードを Single にそろえる（音源は触らない）
-async function singlize(file){
-  const data=JSON.parse(await file.text()); let n=0;
-  const pr=data.project||{}; pr.defaults=Object.assign({},pr.defaults,{playbackMode:'single'});
-  (pr.pages||[]).forEach(pg=>(pg.pads||[]).forEach(pd=>{ if(pd&&pd.playbackMode!=='single'){ pd.playbackMode='single'; n++; } }));
-  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
-  return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),changed:n};
-}
 async function publish(slug,file,msg,bar,barI,opts={}){
   await checkFile(file);
   const doSlim=opts.slim!==undefined?opts.slim:$('optComp').checked, doSingle=opts.single!==undefined?opts.single:$('optSingle').checked;
