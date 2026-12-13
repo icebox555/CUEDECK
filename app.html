@@ -187,6 +187,12 @@
 
   .editmode .pad:not(.empty){outline:1px dashed var(--amber); outline-offset:-3px;}
   .pad.selected{outline:2px solid var(--amber); outline-offset:-3px;}
+  .reordermode .pad *{pointer-events:none !important;}
+  .reordermode .pad:not(.empty){cursor:grab; outline:1px dashed var(--amber); outline-offset:-3px; touch-action:pan-x; -webkit-user-select:none; user-select:none;}
+  .reordermode .pad.empty{outline:1px dashed var(--line-2); outline-offset:-3px;}
+  .pad.dragging{opacity:.3;}
+  .pad.dropover{outline:3px solid var(--amber) !important; outline-offset:-3px; background:rgba(217,116,42,.16);}
+  .showmode #reorderToggle{display:none;}
   .pad.midiSel{outline:2px solid var(--amber); outline-offset:-2px;}
   .pad.nextcue .trigger{box-shadow:inset 0 0 0 3px rgba(255,255,255,.85);}
   #goBtn small{opacity:.7;}
@@ -342,10 +348,11 @@
     .master{width:46px;}
   }
   @media (max-width:599px), (max-height:560px){
-    header{gap:5px; padding:4px 6px;}
+    header{gap:4px; padding:4px 5px;}
     header .brand{display:none;}
-    header button.btn{padding:7px 8px; font-size:11px; letter-spacing:0;}
-    header button.btn.icon{padding:7px 8px;}
+    header button.btn{padding:7px 6px; font-size:11px; letter-spacing:0; min-width:0;}
+    header button.btn.icon{padding:7px 7px;}
+    header #selectToggle,header #reorderToggle{padding:7px 5px; font-size:10.5px;}
     header #goBtn,header #stopAll,header #xfBtn{flex:1 1 auto;}
     .tabs{padding:3px 6px 0; gap:3px;}
     .tab{flex-direction:row; align-items:center; gap:4px; padding:4px 10px 5px; font-size:11px; border-radius:6px 6px 0 0;}
@@ -403,6 +410,7 @@
       <span class="mono" id="hdrRecTime" style="font-size:12px;color:var(--ink-dim)">00:00</span>
     </span>
     <button class="btn toggle" id="selectToggle" data-i18n="sel">選択</button>
+    <button class="btn toggle" id="reorderToggle" title="パネル入れ替えモード（ドラッグで曲順を変更）">入替</button>
     <button class="btn" id="goBtn" title="GO: 次のキューを再生">GO ▶</button>
     <button class="btn toggle" id="xfBtn" title="クロスフェード（次を鳴らすと前が自動でフェードアウト）">XFADE</button>
     <button class="btn stop" id="stopAll">STOP ALL</button>
@@ -987,6 +995,7 @@
     Object.keys(paused).forEach(k=>{ if(k===exceptKey) return; const p=paused[k]; if(p&&p.pad&&p.pad.playbackMode==='single') delete paused[k]; });
   }
   function triggerPad(idx){
+    if(reorderMode) return;
     const pad=curPage().pads[idx]; if(!pad) return;
     ensureCtx();
     const key=padKey(curPage().id,idx);
@@ -1241,7 +1250,7 @@
 
   /* ---------- project model ---------- */
   let project=null, currentPage=0, editMode=false;
-  let selectMode=false; const selected=new Set();
+  let selectMode=false; const selected=new Set(); let reorderMode=false;
   function defaultEq(){ return { enabled:false, bands:[
     {type:'lowshelf', freq:80,   gain:0, q:0.7, on:true},
     {type:'peaking',  freq:240,  gain:0, q:1.0, on:true},
@@ -1346,7 +1355,7 @@
       if(!pad){
         el.className='pad empty';
         el.innerHTML='<div class="plus">＋</div><div class="hint">'+t('src')+'</div>';
-        el.addEventListener('click',()=>{ if(perfLock){ toast(t('locked_blocked')); return; } assignTarget={page:currentPage,idx:i}; fileInput.value=''; fileInput.click(); });
+        el.addEventListener('click',()=>{ if(reorderMode) return; if(perfLock){ toast(t('locked_blocked')); return; } assignTarget={page:currentPage,idx:i}; fileInput.value=''; fileInput.click(); });
       }else{
         el.className='pad'+(selectMode&&selected.has(i)?' selected':'');
         const hex=colorHex(pad.color);
@@ -1402,7 +1411,7 @@
 
     // trigger: tap = play, long-press = edit, swipe = scroll (no fire)
     let pt=null,longp=false,moved=false,sx=0,sy=0;
-    const down=(e)=>{ longp=false; moved=false; const t=(e&&e.touches&&e.touches[0])||e||{}; sx=t.clientX||0; sy=t.clientY||0; if(selectMode||perfLock) return; pt=setTimeout(()=>{ longp=true; openPadEditor(idx);},480); };
+    const down=(e)=>{ longp=false; moved=false; const t=(e&&e.touches&&e.touches[0])||e||{}; sx=t.clientX||0; sy=t.clientY||0; if(selectMode||perfLock||reorderMode) return; pt=setTimeout(()=>{ longp=true; openPadEditor(idx);},480); };
     const tmove=(e)=>{ const t=(e.touches&&e.touches[0])||e; if(Math.abs((t.clientX||0)-sx)>10||Math.abs((t.clientY||0)-sy)>10){ moved=true; clearTimeout(pt); } };
     const up=e=>{ clearTimeout(pt); if(moved){ return; } if(longp){ if(e)e.preventDefault(); return;} if(selectMode){ toggleSelect(idx); return;} if(editMode){ openPadEditor(idx); return;} triggerPad(idx); };
     trig.addEventListener('touchstart',down,{passive:true});
@@ -1990,7 +1999,7 @@
 
   /* ---------- performance (show) lock ---------- */
   let perfLock=false, lockHoldT=null, lockHandled=false;
-  function setLock(on){ perfLock=on; document.body.classList.toggle('perflock',on); const b=$('lockBtn'); if(b){ b.classList.toggle('on',on); b.textContent=on?'🔒':'🔓'; } if(on){ if(selectMode){ selectMode=false; selected.clear(); $('selectToggle').classList.remove('on'); document.body.classList.remove('selectmode'); updateBulkBar(); renderGrid(); } menuScrim.classList.remove('open'); } }
+  function setLock(on){ perfLock=on; document.body.classList.toggle('perflock',on); const b=$('lockBtn'); if(b){ b.classList.toggle('on',on); b.textContent=on?'🔒':'🔓'; } if(on){ if(reorderMode){ reorderMode=false; document.body.classList.remove('reordermode'); const rb=$('reorderToggle'); if(rb) rb.classList.remove('on'); renderGrid(); } if(selectMode){ selectMode=false; selected.clear(); $('selectToggle').classList.remove('on'); document.body.classList.remove('selectmode'); updateBulkBar(); renderGrid(); } menuScrim.classList.remove('open'); } }
   (function(){ const b=$('lockBtn'); if(!b) return;
     b.addEventListener('click',()=>{ if(lockHandled){ lockHandled=false; return; } if(!perfLock) setLock(true); else toast(t('lock_hold')); });
     const startHold=()=>{ if(!perfLock) return; clearTimeout(lockHoldT); lockHoldT=setTimeout(()=>{ setLock(false); lockHandled=true; toast('🔓'); },700); };
@@ -2266,6 +2275,75 @@
   $('eqPlay').addEventListener('click',()=>{ if(eqIdx==null)return; playPadFrom(eqIdx, eqPad.cueIn||0); });
   $('eqStopBtn').addEventListener('click',()=>{ const k=eqKey(); if(k) stopPad(k,40); });
   $('openEq').addEventListener('click',openEqEditor);
+
+  /* ---------- パネル入れ替えモード（ドラッグ＆ドロップで曲順を変更） ---------- */
+  function pageBusy(){ const pre=curPage().id+':'; return Object.keys(active).some(k=>k.indexOf(pre)===0)||Object.keys(paused).some(k=>k.indexOf(pre)===0); }
+  function setReorder(on){
+    reorderMode=on; $('reorderToggle').classList.toggle('on',on); document.body.classList.toggle('reordermode',on);
+    if(on&&selectMode){ $('bulkExit').click(); }
+    renderGrid();
+    toast(on?'入れ替えモード：パネルをドラッグして、入れ替えたい場所へドロップ':'入れ替えモードを終了しました');
+  }
+  $('reorderToggle').addEventListener('click',()=>{
+    if(perfLock){ toast(t('locked_blocked')); return; }
+    if(!reorderMode&&pageBusy()){ toast('再生中の曲を止めてから入れ替えてください'); return; }
+    setReorder(!reorderMode);
+  });
+  (function reorderDrag(){
+    let srcEl=null,ghost=null,started=false,timer=null,sx=0,sy=0,lx=0,ly=0,dx=0,dy=0,overEl=null,raf=0;
+    const pt=e=>(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0])||e;
+    function begin(){
+      if(!srcEl) return; started=true; srcEl.classList.add('dragging');
+      const r=srcEl.getBoundingClientRect(); dx=sx-r.left; dy=sy-r.top;
+      ghost=srcEl.cloneNode(true); ghost.className='pad dragghost';
+      ghost.style.cssText='position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;z-index:99990;pointer-events:none;opacity:.9;transform:scale(1.04);box-shadow:0 12px 30px rgba(0,0,0,.6);';
+      document.body.appendChild(ghost);
+      try{ if(navigator.vibrate) navigator.vibrate(15); }catch(_){}
+      raf=requestAnimationFrame(loop);
+    }
+    function loop(){
+      if(!started) return;
+      const gr=grid.getBoundingClientRect();
+      if(lx<gr.left+48) grid.scrollLeft-=14; else if(lx>gr.right-48) grid.scrollLeft+=14;   // 端でスクロール
+      ghost.style.left=(lx-dx)+'px'; ghost.style.top=(ly-dy)+'px';
+      let el=document.elementFromPoint(lx,ly); el=el&&el.closest?el.closest('#grid .pad'):null;
+      if(el===srcEl) el=null;
+      if(el!==overEl){ if(overEl) overEl.classList.remove('dropover'); overEl=el; if(overEl) overEl.classList.add('dropover'); }
+      raf=requestAnimationFrame(loop);
+    }
+    function finish(commit){
+      clearTimeout(timer); timer=null;
+      const was=started; started=false; cancelAnimationFrame(raf);
+      if(ghost){ ghost.remove(); ghost=null; }
+      if(srcEl) srcEl.classList.remove('dragging');
+      if(overEl) overEl.classList.remove('dropover');
+      if(was&&commit&&overEl&&srcEl&&overEl!==srcEl){
+        const a=+srcEl.dataset.idx, b=+overEl.dataset.idx, pads=curPage().pads;
+        const tmp=pads[a]; pads[a]=pads[b]; pads[b]=tmp;
+        scheduleSave(); renderGrid(); toast((a+1)+' ⇄ '+(b+1)+' を入れ替えました');
+      }
+      srcEl=null; overEl=null;
+    }
+    function down(e){
+      if(!reorderMode) return;
+      const el=e.target&&e.target.closest?e.target.closest('#grid .pad'):null;
+      if(!el||el.classList.contains('empty')) return;
+      const p=pt(e); srcEl=el; sx=lx=p.clientX; sy=ly=p.clientY; started=false;
+      if(e.touches){ timer=setTimeout(begin,230); }       // タッチは長押しで掴む（スクロールと両立）
+    }
+    function move(e){
+      if(!srcEl) return; const p=pt(e); lx=p.clientX; ly=p.clientY;
+      if(started){ if(e.cancelable) e.preventDefault(); return; }
+      if(Math.hypot(lx-sx,ly-sy)>(e.touches?9:5)){ if(e.touches){ clearTimeout(timer); srcEl=null; } else begin(); }
+    }
+    grid.addEventListener('touchstart',down,{passive:true});
+    document.addEventListener('touchmove',move,{passive:false});
+    document.addEventListener('touchend',()=>finish(true));
+    document.addEventListener('touchcancel',()=>finish(false));
+    grid.addEventListener('mousedown',down);
+    window.addEventListener('mousemove',move);
+    window.addEventListener('mouseup',()=>finish(true));
+  })();
 
   /* ---------- multi-select bulk edit ---------- */
   function toggleSelect(idx){ if(!curPage().pads[idx])return; if(selected.has(idx))selected.delete(idx); else selected.add(idx); const el=grid.children[idx]; if(el) el.classList.toggle('selected',selected.has(idx)); updateBulkBar(); }
