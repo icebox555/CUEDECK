@@ -31,6 +31,7 @@ a{color:var(--acc)}
     <div class="row"><input type="file" id="newFile" accept=".json,application/json"><button id="newBtn">公開する</button></div>
     <div class="row dim" style="margin-top:8px"><label><input type="checkbox" id="optComp" checked> 音楽ファイルを軽くして公開する（WAV等をMP3に変換）</label>
       <select id="optKbps"><option value="128">軽い 128kbps</option><option value="192" selected>標準 192kbps</option><option value="256">高音質 256kbps</option></select></div>
+    <div class="row dim" style="margin-top:6px"><label><input type="checkbox" id="optSingle" checked> 全曲を Single（単独再生）モードにそろえて公開する</label></div>
     <div id="newMsg" class="dim" style="margin-top:8px"></div><div class="bar" id="newBarW" hidden><i id="newBar"></i></div>
   </div>
   <h2>公演一覧</h2><div id="list"><div class="dim">読み込み中…</div></div>
@@ -54,13 +55,22 @@ function render(perfs){
     const c=document.createElement('div');c.className='card';
     c.innerHTML='<b>'+esc(p.name)+'</b> <span class="dim">'+(p.file?'公開中 / '+fmtSize(p.size)+' / 更新 '+fmtDate(p.updatedAt):'<span class="bad">曲が未登録</span>')+'</span>'+
     '<div class="url" style="margin-top:8px">'+esc(urlOf(p.slug))+'</div>'+
-    '<div class="row"><button data-a="copy">URLをコピー</button><button class="sec" data-a="open">開いて確認</button><button class="sec" data-a="replace">曲を差し替え</button><button class="sec" data-a="rename">名前変更</button><button class="del" data-a="del">削除</button></div>'+
+    '<div class="row"><button data-a="copy">URLをコピー</button><button class="sec" data-a="open">開いて確認</button><button class="sec" data-a="replace">曲を差し替え</button><button class="sec" data-a="single">全曲をSingleに変更</button><button class="sec" data-a="rename">名前変更</button><button class="del" data-a="del">削除</button></div>'+
     '<div class="dim msg" style="margin-top:8px"></div><div class="bar" hidden><i></i></div><input type="file" accept=".json,application/json" hidden>';
     const msg=c.querySelector('.msg'),bar=c.querySelector('.bar'),barI=bar.querySelector('i'),fin=c.querySelector('input[type=file]');
     c.querySelector('[data-a=copy]').onclick=async()=>{try{await navigator.clipboard.writeText(urlOf(p.slug));msg.textContent='URLをコピーしました';}catch(e){prompt('URL',urlOf(p.slug));}};
     c.querySelector('[data-a=open]').onclick=()=>window.open(urlOf(p.slug),'_blank');
     c.querySelector('[data-a=rename]').onclick=async()=>{const n=prompt('公演名',p.name);if(!n||!n.trim())return;try{await api('/api/perfs',{method:'POST',body:JSON.stringify({action:'rename',slug:p.slug,name:n})});load();}catch(e){msg.textContent=e.message;}};
     c.querySelector('[data-a=del]').onclick=async()=>{if(!confirm('「'+p.name+'」を削除します。生徒用URLも使えなくなります。よろしいですか？'))return;try{await api('/api/perfs?slug='+p.slug,{method:'DELETE'});load();}catch(e){msg.textContent=e.message;}};
+    c.querySelector('[data-a=single]').onclick=async()=>{
+      if(!p.file){msg.textContent='曲が未登録です';return;}
+      if(!confirm('「'+p.name+'」の全曲の再生モードを Single にします。生徒が次に開いたときに反映されます（生徒側の自分用調整は元の設定に戻ります）。よろしいですか？'))return;
+      try{ msg.textContent='現在のデータを取得中…'; const man=await (await fetch('/api/manifest?slug='+encodeURIComponent(p.slug),{cache:'no-store'})).json();
+        const r=await fetch(man.file,{cache:'no-store'}); if(!r.ok) throw new Error('HTTP '+r.status);
+        const f=new File([await r.blob()],'project.cuedeck.json',{type:'application/json'});
+        await publish(p.slug,f,msg,bar,barI,{slim:false,single:true}); msg.textContent='全曲を Single にしました。'; load();
+      }catch(e){msg.textContent='失敗：'+e.message;}
+    };
     c.querySelector('[data-a=replace]').onclick=()=>{fin.value='';fin.click();};
     fin.onchange=()=>{if(fin.files[0])publish(p.slug,fin.files[0],msg,bar,barI).then(load).catch(e=>{msg.textContent='失敗：'+e.message;});};
     box.appendChild(c);
@@ -103,9 +113,19 @@ async function slim(file,kbps,msg){
   return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),note:changed+'曲を軽量化（'+fmtSize(file.size)+' → '+fmtSize(blob.size)+'）'};
 }
 const u8Ratio=1.34; // base64のぶん
-async function publish(slug,file,msg,bar,barI){
+// 全パッドの再生モードを Single にそろえる（音源は触らない）
+async function singlize(file){
+  const data=JSON.parse(await file.text()); let n=0;
+  const pr=data.project||{}; pr.defaults=Object.assign({},pr.defaults,{playbackMode:'single'});
+  (pr.pages||[]).forEach(pg=>(pg.pads||[]).forEach(pd=>{ if(pd&&pd.playbackMode!=='single'){ pd.playbackMode='single'; n++; } }));
+  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+  return {blob:new File([blob],'project.cuedeck.json',{type:'application/json'}),changed:n};
+}
+async function publish(slug,file,msg,bar,barI,opts={}){
   await checkFile(file);
-  if($('optComp').checked){ const r=await slim(file,+$('optKbps').value,msg); file=r.blob; msg.dataset.note=r.note; }
+  const doSlim=opts.slim!==undefined?opts.slim:$('optComp').checked, doSingle=opts.single!==undefined?opts.single:$('optSingle').checked;
+  if(doSingle){ msg.textContent='Singleモードにそろえています…'; const r=await singlize(file); file=r.blob; }
+  if(doSlim){ const r=await slim(file,+$('optKbps').value,msg); file=r.blob; msg.dataset.note=r.note; }
   bar.hidden=false;barI.style.width='0';msg.textContent='アップロード中…（画面を閉じないでください）';
   const {upload}=await import('https://esm.sh/@vercel/blob@1/client');
   const blob=await upload('perfs/'+slug+'/project.cuedeck.json',file,{access:'public',handleUploadUrl:'/api/upload',contentType:'application/json',multipart:file.size>20*1048576,onUploadProgress:({percentage})=>{barI.style.width=percentage+'%';}});

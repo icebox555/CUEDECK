@@ -1250,7 +1250,7 @@
     {type:'highshelf',freq:9000, gain:0, q:0.7, on:true}
   ]}; }
   function blankPage(name,colorKey){return {id:'p'+Math.random().toString(36).slice(2,9),name:name,color:colorKey,pads:Array.from({length:PAD_COUNT},()=>null)};}
-  function defaultProject(){return {version:2,name:'My Show',theme:'dark',master:0.85,outputDeviceId:'default',compOn:false,compAmt:50,defaults:{playMode:'playstop',loop:false,fadeInSec:0,fadeOutSec:0.06,playbackMode:'multi'},pages:[blankPage('BGM','blue'),blankPage('SE','red')]};}
+  function defaultProject(){return {version:2,name:'My Show',theme:'dark',master:0.85,outputDeviceId:'default',compOn:false,compAmt:50,defaults:{playMode:'playstop',loop:false,fadeInSec:0,fadeOutSec:0.06,playbackMode:'single'},pages:[blankPage('BGM','blue'),blankPage('SE','red')]};}
   function curPage(){return project.pages[currentPage];}
   function migrate(p){
     if(!p) return defaultProject();
@@ -1259,13 +1259,13 @@
     if(p.lang==null) p.lang='ja';
     if(p.compOn==null) p.compOn=false;
     if(p.compAmt==null) p.compAmt=50;
-    if(p.defaults==null) p.defaults={playMode:'playstop',loop:false,fadeInSec:0,fadeOutSec:0.06,playbackMode:'multi'};
+    if(p.defaults==null) p.defaults={playMode:'playstop',loop:false,fadeInSec:0,fadeOutSec:0.06,playbackMode:'single'};
     p.pages.forEach(pg=>{
       if(typeof pg.color==='string' && pg.color[0]==='#'){ const f=COLORS.find(x=>x.c===pg.color); pg.color=f?f.key:'none'; }
       if(pg.color==null) pg.color='none';
       pg.pads.forEach(pad=>{ if(!pad) return;
         if(pad.playMode==null){ pad.playMode = (pad.retrig==='restart')?'retrigger':'playstop'; }
-        if(pad.playbackMode==null) pad.playbackMode='multi';
+        if(pad.playbackMode==null) pad.playbackMode='single';
         if(pad.fadeInSec==null) pad.fadeInSec = (pad.fadeIn!=null)?(pad.fadeIn/1000):0;
         if(pad.fadeOutSec==null) pad.fadeOutSec = (pad.fadeOut!=null)?(pad.fadeOut/1000):0.06;
         if(typeof pad.color==='string' && pad.color[0]==='#'){ const f=COLORS.find(x=>x.c===pad.color); pad.color=f?f.key:'none'; }
@@ -1550,7 +1550,7 @@
         name:file.name.replace(/\.[^.]+$/,''), color:'none',
         cueIn:0, cueOut:null, vol:1.0,
         playMode:d.playMode||'playstop', loop:!!d.loop,
-        playbackMode:d.playbackMode||'multi',
+        playbackMode:d.playbackMode||'single',
         fadeInSec:(d.fadeInSec!=null?d.fadeInSec:0), fadeOutSec:(d.fadeOutSec!=null?d.fadeOutSec:0.06),
         eq:defaultEq(),
         layers:[],
@@ -1586,7 +1586,7 @@
     setSeg('padPreserve', pad.preservePitch?'on':'off');
     idbGet('audio',pad.audioId).then(f=>{$('padFileName').value=f?f.name:t('src');}).catch(()=>{});
     buildColorBtns($('padColors'),pad.color,k=>{pad.color=k; scheduleSave(); renderGrid();});
-    setSeg('modeSeg',pad.playMode||'playstop'); setSeg('loopSeg',pad.loop?'on':'off'); setSeg('playbackSeg',pad.playbackMode||'multi');
+    setSeg('modeSeg',pad.playMode||'playstop'); setSeg('loopSeg',pad.loop?'on':'off'); setSeg('playbackSeg',pad.playbackMode||'single');
     populateAudioOutputs();
     if(!pad.eq) pad.eq=defaultEq();
     updateEqSummary();
@@ -2281,7 +2281,7 @@
   $('bulkNone').addEventListener('click',()=>{ selected.clear(); renderGrid(); updateBulkBar(); });
   $('bulkExit').addEventListener('click',()=>{ selectMode=false; selected.clear(); $('selectToggle').classList.remove('on'); document.body.classList.remove('selectmode'); updateBulkBar(); renderGrid(); });
 
-  const bulkVals={color:'none', playMode:'playstop', loop:false, playbackMode:'multi'};
+  const bulkVals={color:'none', playMode:'playstop', loop:false, playbackMode:'single'};
   const bulkScrim=$('bulkScrim');
   function openBulk(){
     if(selected.size===0){ toast('チャンネルを選択してください'); return; }
